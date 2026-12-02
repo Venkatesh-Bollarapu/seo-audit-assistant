@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SEO Audit Assistant</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+  form { display: flex; gap: .5rem; margin-bottom: 1rem; }
+  input[type=text] { flex: 1; padding: .5rem; font-size: 1rem; }
+  input[type=number] { width: 5rem; padding: .5rem; }
+  button { padding: .5rem 1rem; font-size: 1rem; cursor: pointer; }
+  .score { font-size: 2.5rem; font-weight: bold; }
+  .metric { border: 1px solid #ddd; border-radius: 6px; padding: .75rem 1rem; margin: .75rem 0; }
+  .pass { color: #1a7f37; } .warn { color: #9a6700; } .fail { color: #cf222e; }
+  table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+  td, th { border-bottom: 1px solid #eee; padding: .25rem .4rem; text-align: left; vertical-align: top; word-break: break-all; }
+  .error { background: #ffebe9; padding: .75rem; border-radius: 6px; }
+  .muted { color: #666; font-size: .85rem; }
+</style>
+</head>
+<body>
+<h1>SEO Audit Assistant</h1>
+<form id="f">
+  <input type="text" id="url" placeholder="https://example.com" required>
+  <input type="number" id="pages" value="20" min="1" max="50" title="Max pages to crawl">
+  <button>Audit</button>
+</form>
+<div id="out"></div>
+
+<script>
+const out = document.getElementById("out");
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+document.getElementById("f").addEventListener("submit", async e => {
+  e.preventDefault();
+  out.innerHTML = "<p>Crawling... this can take up to a minute.</p>";
+  try {
+    const r = await fetch("/api/audit", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({url: url.value, max_pages: Number(pages.value)})
+    });
+    const data = await r.json();
+    if (!r.ok) { out.innerHTML = `<div class="error">${esc(data.error.code)}: ${esc(data.error.message)}</div>`; return; }
+    render(data);
+  } catch (err) {
+    out.innerHTML = `<div class="error">Request failed: ${esc(err)}</div>`;
+  }
+});
+
+function render(d) {
+  let h = `<p class="muted">${esc(d.url)} · ${d.pages_crawled} pages · ${esc(d.audited_at)}</p>
+    <div class="score">${d.overall.score}/100 (${d.overall.grade})</div>`;
+
+  const plan = d.action_plan;
+  h += `<h2>This week's actions</h2><p class="muted">Written by: ${esc(plan.source)}${plan.note ? " — " + esc(plan.note) : ""}</p><ol>`;
+  for (const a of plan.actions) h += `<li><b>[${esc(a.priority)}]</b> ${esc(a.action)}<br><span class="muted">${esc(a.why)}</span></li>`;
+  h += "</ol><h2>Metrics</h2>";
+
+  for (const m of d.metrics) {
+    h += `<div class="metric"><b>${esc(m.name)}</b> — <span class="${m.status}">${m.status.toUpperCase()}</span>
+      · ${m.score}/100<br>${esc(m.summary)}<br><span class="muted">Rule: ${esc(m.rule)}</span>${detail(m)}</div>`;
+  }
+  if (d.crawl.warnings.length) h += `<p class="warn">Warnings: ${d.crawl.warnings.map(esc).join("; ")}</p>`;
+  out.innerHTML = h;
+}
+
+function detail(m) {
+  const d = m.details;
+  if (m.id === "title_meta") {
+    return `<details><summary>Per page</summary><table><tr><th>Page</th><th>Title (len)</th><th>Meta (len)</th></tr>` +
+      d.pages.map(p => `<tr><td>${esc(p.url)}</td>
+        <td class="${p.title_pass ? "pass" : "fail"}">${esc(p.title) || "<i>missing</i>"} (${p.title_length})</td>
+        <td class="${p.meta_pass ? "pass" : "fail"}">${esc(p.meta_description) || "<i>missing</i>"} (${p.meta_length})</td></tr>`).join("") +
+      "</table></details>";
+  }
+  if (m.id === "broken_links" && d.broken.length) {
+    return `<details open><summary>Broken links</summary><table><tr><th>Link</th><th>Status</th><th>Found on</th></tr>` +
+      d.broken.map(b => `<tr><td>${esc(b.url)}</td><td>${b.status}</td><td>${b.found_on.map(esc).join("<br>")}</td></tr>`).join("") +
+      "</table></details>";
+  }
+  if (m.id === "ai_crawler_access") {
+    const row = b => `<tr><td>${esc(b.bot)}</td><td>${esc(b.used_for)}</td><td class="${b.allowed ? "pass" : "fail"}">${b.allowed ? "allowed" : "blocked"}</td></tr>`;
+    return `<details><summary>Bots</summary><table>${d.search_bots.map(row).join("")}
+      <tr><th colspan="3">Training bots (not scored)</th></tr>${d.training_bots_not_scored.map(row).join("")}</table></details>`;
+  }
+  return "";
+}
+</script>
+</body>
+</html>
